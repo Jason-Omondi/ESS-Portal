@@ -62,15 +62,19 @@ namespace NexusEcom.Controllers.Services
         {
             try
             {
-                return await _userRepository.RegisterUserIfUserExists(userDto.EmployeeNumber, userDto.Password);
-               
+                return await _userRepository.RegisterUserIfUserExists(userDto.EmployeeNumber, userDto.ActivationCode ?? string.Empty, userDto.Password);
+
             }
-            catch (Exception ex) 
+            catch (Exception ex)
             {
                 Console.WriteLine($"Error in Registering user: {ex.Message}");
                 return false;
             }
         }
+
+        // Activation codes are valid for 72 hours.
+        public Task<string?> IssueActivationCodeAsync(string employeeNo) =>
+            _userRepository.IssueActivationCodeAsync(employeeNo, TimeSpan.FromHours(72));
 
         public async Task<bool> ResetPasswordAsync(int userId, string newPassword)
         {

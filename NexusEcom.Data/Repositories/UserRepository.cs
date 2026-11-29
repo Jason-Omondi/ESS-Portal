@@ -77,10 +77,11 @@ namespace NexusEcom.Data.Repositories
                     return false;
                 }
 
-                var existingUser = await appDbContext.Users.FindAsync(user.EmployeeNumber);
-                if (existingUser != null)
+                // UserId (int) is the key, so look up by employee number explicitly.
+                var existingUser = await appDbContext.Users.FirstOrDefaultAsync(u => u.EmployeeNumber == user.EmployeeNumber);
+                if (existingUser == null)
                 {
-                    Console.WriteLine($"User with ID {user.Email} not found.");
+                    Console.WriteLine($"User {user.EmployeeNumber} not found.");
                     return false;
                 }
 
@@ -90,11 +91,17 @@ namespace NexusEcom.Data.Repositories
                 //if (!string.IsNullOrWhiteSpace(user.PasswordHash))
                 //    existingUser.PasswordHash = user.PasswordHash;
 
+                // Role values are validated by the (admin-only) controller before reaching here.
                 if (!string.IsNullOrWhiteSpace(user.Role))
                     existingUser.Role = user.Role;
 
-                if (!string.IsNullOrWhiteSpace(user.EmployeeNumber))
-                    existingUser.EmployeeNumber = user.EmployeeNumber;
+                if (!string.IsNullOrWhiteSpace(user.FullName))
+                    existingUser.FullName = user.FullName;
+
+                if (!string.IsNullOrWhiteSpace(user.PhoneNumber))
+                    existingUser.PhoneNumber = user.PhoneNumber;
+
+                // EmployeeNumber is the identifier used for lookups, tokens and leave records - not editable here.
 
                 appDbContext.Users.Update(existingUser);
                 await appDbContext.SaveChangesAsync();
@@ -118,7 +125,7 @@ namespace NexusEcom.Data.Repositories
         {
             try
             {
-                var user = await appDbContext.Users.FindAsync(employeeId);
+                var user = await appDbContext.Users.FirstOrDefaultAsync(u => u.EmployeeNumber == employeeId);
                 if (user == null)
                 {
                     Console.WriteLine($"User with ID {employeeId} not found.");
@@ -272,7 +279,11 @@ namespace NexusEcom.Data.Repositories
             }
         }
     
-        public async Task<bool> RegisterUserIfUserExists(string employeeNo, string password)
+        /// <summary>
+        /// Activates an employee account. Knowing an employee number is NOT enough: the caller must
+        /// also present the one-time activation code an administrator issued for that employee.
+        /// </summary>
+        public async Task<bool> RegisterUserIfUserExists(string employeeNo, string activationCode, string password)
         {
             try
             {
@@ -291,8 +302,20 @@ namespace NexusEcom.Data.Repositories
                     return false;
                 }
 
+                if (string.IsNullOrWhiteSpace(activationCode)
+                    || string.IsNullOrEmpty(existingUser.ActivationCodeHash)
+                    || existingUser.ActivationCodeExpiresAt == null
+                    || existingUser.ActivationCodeExpiresAt <= DateTime.UtcNow
+                    || !BCrypt.Net.BCrypt.Verify(activationCode.Trim().ToUpperInvariant(), existingUser.ActivationCodeHash))
+                {
+                    Console.WriteLine($"Invalid or expired activation code for {employeeNo}.");
+                    return false;
+                }
 
                 existingUser.PasswordHash = BCrypt.Net.BCrypt.HashPassword(password);
+                // One-time use: the code is consumed on successful activation.
+                existingUser.ActivationCodeHash = null;
+                existingUser.ActivationCodeExpiresAt = null;
 
                 appDbContext.Users.Update(existingUser);
                 await appDbContext.SaveChangesAsync();
@@ -310,7 +333,40 @@ namespace NexusEcom.Data.Repositories
                 return false;
             }
         }
-    
+
+        // Unambiguous characters only (no 0/O, 1/I/L) so codes can be read out or typed by hand.
+        private const string ActivationAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+        /// <summary>
+        /// Generates a one-time activation code for an employee who has not registered yet.
+        /// Only a BCrypt hash is stored; the plain code is returned once so an admin/HR can hand it over.
+        /// Returns null when the employee does not exist or is already registered.
+        /// </summary>
+        public async Task<string?> IssueActivationCodeAsync(string employeeNo, TimeSpan validFor)
+        {
+            var user = await appDbContext.Users.FirstOrDefaultAsync(u => u.EmployeeNumber == employeeNo);
+            if (user == null || !string.IsNullOrWhiteSpace(user.PasswordHash))
+                return null;
+
+            var code = System.Security.Cryptography.RandomNumberGenerator.GetString(ActivationAlphabet, 12);
+            user.ActivationCodeHash = BCrypt.Net.BCrypt.HashPassword(code);
+            user.ActivationCodeExpiresAt = DateTime.UtcNow.Add(validFor);
+            await appDbContext.SaveChangesAsync();
+            return code;
+        }
+
+        /// <summary>Sets a password directly (used only for the configured admin bootstrap at startup).</summary>
+        public async Task<bool> SetPasswordAsync(string employeeNo, string password)
+        {
+            var user = await appDbContext.Users.FirstOrDefaultAsync(u => u.EmployeeNumber == employeeNo);
+            if (user == null) return false;
+            user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(password);
+            user.ActivationCodeHash = null;
+            user.ActivationCodeExpiresAt = null;
+            await appDbContext.SaveChangesAsync();
+            return true;
+        }
+
     }
 }
 
