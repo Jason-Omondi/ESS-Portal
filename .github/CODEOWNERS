@@ -1,0 +1,6 @@
+# Every file is owned by @Jason-Omondi: pull requests into protected branches
+# automatically request his review, and branch rules require his approval.
+*           @Jason-Omondi
+
+# Changes to CI, ownership and repo automation also need the code owner.
+/.github/   @Jason-Omondi

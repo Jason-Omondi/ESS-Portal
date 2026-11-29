@@ -8,8 +8,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- ASP.NET Core 8 shared framework (replaces the obsolete Microsoft.AspNetCore.Mvc.Core 2.2.5 package) -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="BCrypt.Net-Next" Version="4.0.3" />
-    <PackageReference Include="Microsoft.AspNetCore.Mvc.Core" Version="2.2.5" />
     <PackageReference Include="ProtectedBrowserStorage.NETStandard" Version="1.1.2" />
     <PackageReference Include="Solutaris.InfoWARE.ProtectedBrowserStorage" Version="1.0.2" />
   </ItemGroup>

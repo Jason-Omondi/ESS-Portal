@@ -12,6 +12,7 @@ namespace NexusEcom.Controllers.Services.Interfaces
         Task<List<UserDto>> GetAllUsersAsync();
 
         Task<bool> RegisterUserAsync(UserDto userDto);
+        Task<string?> IssueActivationCodeAsync(string employeeNo);
         Task<bool> ValidateUserLoginAsync(string email, string password);
         Task<bool> ResetPasswordAsync(int userId, string newPassword);
         Task<bool> UpdateUserAsync(string employeeNo, UserDto updatedUser);

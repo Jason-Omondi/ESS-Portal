@@ -14,7 +14,8 @@ namespace NexusEcom.Data.DataTransferObjects
 
     public class CreateLeaveDto
     {
-        public string EmployeeId { get; set; }
+        // Optional: the API fills it from the caller's token (only Admin/HR may file for someone else).
+        public string? EmployeeId { get; set; }
         public int LeaveTypeId { get; set; }
         public DateTime StartDate { get; set; }
         public DateTime EndDate { get; set; }
@@ -25,15 +26,17 @@ namespace NexusEcom.Data.DataTransferObjects
     public class LeaveResponseDto
     {
         public int LeaveId { get; set; }
-        public string EmployeeId { get; set; }
+        // Nullable so this DTO can be used as a partial request body/query (status update, filter)
+        // without [ApiController] treating every field as required.
+        public string? EmployeeId { get; set; }
         public int LeaveTypeId { get; set; }
         public DateTime StartDate { get; set; }
         public DateTime EndDate { get; set; }
         public int TotalDays { get; set; }
-        public string Status { get; set; }
+        public string? Status { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime UpdatedAt { get; set; }
-        public LeaveBalanceDto LeaveBalance { get; set; }
+        public LeaveBalanceDto? LeaveBalance { get; set; }
     }
 }
 
