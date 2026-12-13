@@ -19,20 +19,53 @@ namespace NexusEcom.Data.Repositories
                 .OrderBy(lb => lb.LeaveTypeId)
                 .FirstOrDefaultAsync(lb => lb.EmployeeId == employeeId);
 
-        public Task<LeaveBalance?> GetLeaveBalanceAsync(string employeeId, int leaveTypeId) =>
-            _context.LeaveBalances.AsNoTracking()
-                .FirstOrDefaultAsync(lb => lb.EmployeeId == employeeId && lb.LeaveTypeId == leaveTypeId);
+        // One employee's requests rarely collide; when they do, a few short, jittered retries settle it.
+        private const int MaxSubmitAttempts = 10;
 
-        public async Task<int> GetPendingDaysAsync(int leaveBalanceId) =>
-            await _context.Leaves
-                .Where(l => l.leaveBalanceId == leaveBalanceId && l.Status == LeaveStatus.Pending)
-                .SumAsync(l => (int?)l.TotalDays) ?? 0;
-
-        public async Task AddLeaveRequestAsync(Leave leave)
+        public async Task<Leave> SubmitLeaveRequestAsync(string employeeId, int leaveTypeId, DateTime start, DateTime end, int days)
         {
-            ArgumentNullException.ThrowIfNull(leave);
-            _context.Leaves.Add(leave);
-            await _context.SaveChangesAsync();
+            for (var attempt = 1; ; attempt++)
+            {
+                var balance = await _context.LeaveBalances
+                    .FirstOrDefaultAsync(lb => lb.EmployeeId == employeeId && lb.LeaveTypeId == leaveTypeId)
+                    ?? throw new ArgumentException("You have no leave balance for this leave type.");
+
+                var available = balance.RemainingDays - balance.PendingDays;
+                if (days > available)
+                    throw new ArgumentException(
+                        $"Not enough leave days: {balance.RemainingDays} remaining, {balance.PendingDays} already requested, {days} asked for.");
+
+                // Reserve the days and add the request in ONE save (one transaction). PendingDays and
+                // RemainingDays are concurrency tokens, so if another request changed this balance since we
+                // read it, the UPDATE matches no row and EF throws instead of over-reserving.
+                balance.PendingDays += days;
+                var now = DateTime.UtcNow;
+                var leave = new Leave
+                {
+                    EmployeeId = balance.EmployeeId,
+                    leaveBalanceId = balance.leaveBalanceId,
+                    LeaveTypeId = balance.LeaveTypeId,
+                    StartDate = start,
+                    EndDate = end,
+                    TotalDays = days,
+                    Status = LeaveStatus.Pending,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                };
+                _context.Leaves.Add(leave);
+
+                try
+                {
+                    await _context.SaveChangesAsync();
+                    return leave;
+                }
+                catch (DbUpdateConcurrencyException) when (attempt < MaxSubmitAttempts)
+                {
+                    // Someone else changed the balance first: forget our changes and re-check with fresh numbers.
+                    _context.ChangeTracker.Clear();
+                    await Task.Delay(Random.Shared.Next(5, 25 * attempt));
+                }
+            }
         }
 
         public Task<List<Leave>> GetLeaveRequestsByEmployeeIdAsync(string employeeId) =>
@@ -59,15 +92,18 @@ namespace NexusEcom.Data.Repositories
             if (leave.Status != LeaveStatus.Pending)
                 throw new InvalidOperationException($"Leave request is already {leave.Status}.");
 
+            var balance = leave.LeaveBalance!;
             if (status == LeaveStatus.Approved)
             {
-                var balance = leave.LeaveBalance!;
                 if (balance.RemainingDays < leave.TotalDays)
                     throw new InvalidOperationException("Not enough leave days remaining to approve this request.");
 
                 balance.RemainingDays -= leave.TotalDays;
                 balance.ConsumedDays += leave.TotalDays;
             }
+
+            // Approved or rejected, the request no longer holds a reservation.
+            balance.PendingDays = Math.Max(0, balance.PendingDays - leave.TotalDays);
 
             leave.Status = status;
             leave.UpdatedAt = DateTime.UtcNow;

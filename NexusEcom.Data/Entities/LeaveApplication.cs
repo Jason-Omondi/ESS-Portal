@@ -36,6 +36,11 @@ namespace NexusEcom.Data.Entities
         public int RemainingDays { get; set; }
         public int ConsumedDays { get; set; }
         public int CarriedForwardDays { get; set; }
+
+        // Days held by Pending requests. Reserved on submit, released on reject, moved to Consumed on approve.
+        // Kept on the balance row (a concurrency token) so simultaneous submits can't over-reserve.
+        public int PendingDays { get; set; }
+
         public ICollection<Leave> Leaves { get; set; } = new List<Leave>();
     }
 }

@@ -5,9 +5,12 @@ namespace NexusEcom.DataAccess.Repositories.Interfaces
     public interface ILeaveRepository
     {
         Task<LeaveBalance?> GetLeaveBalanceByEmployeeIdAsync(string employeeId);
-        Task<LeaveBalance?> GetLeaveBalanceAsync(string employeeId, int leaveTypeId);
-        Task<int> GetPendingDaysAsync(int leaveBalanceId);
-        Task AddLeaveRequestAsync(Leave leave);
+        /// <summary>
+        /// Atomically reserves the request's days on the employee's balance and saves it as Pending.
+        /// Simultaneous requests can't over-reserve: a conflicting save is retried against fresh numbers.
+        /// Throws ArgumentException when there's no balance for the leave type or not enough days.
+        /// </summary>
+        Task<Leave> SubmitLeaveRequestAsync(string employeeId, int leaveTypeId, DateTime start, DateTime end, int days);
         Task<List<Leave>> GetLeaveRequestsByEmployeeIdAsync(string employeeId);
         Task<List<Leave>> GetAllLeaveRequestsAsync(int pageNumber, int pageSize);
 

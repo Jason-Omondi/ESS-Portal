@@ -93,6 +93,10 @@ namespace NexusEcom.Data.Migrations
                     b.Property<int>("LeaveTypeId")
                         .HasColumnType("integer");
 
+                    b.Property<int>("PendingDays")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
                     b.Property<int>("RemainingDays")
                         .IsConcurrencyToken()
                         .HasColumnType("integer");

@@ -135,6 +135,12 @@ namespace NexusEcom.Controllers.Endpoints
                 return BadRequest(new DefaultConfigs.DefaultResponse(
                     DefaultConfigs.STATUS_ERROR, ex.Message, null, null, false));
             }
+            catch (DbUpdateConcurrencyException)
+            {
+                // Still conflicting after several retries (a burst on the same balance): ask the client to retry.
+                return Conflict(new DefaultConfigs.DefaultResponse(
+                    DefaultConfigs.STATUS_FAIL, "Your leave balance is being updated by another request. Please try again.", null, null, false));
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error submitting leave request");
