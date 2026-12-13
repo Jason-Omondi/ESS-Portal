@@ -45,7 +45,8 @@ namespace NexusEcom.Data.Context
                     TotalEntitlementDays = 21,
                     ConsumedDays = consumed,
                     CarriedForwardDays = carried,
-                    RemainingDays = 21 - consumed + carried
+                    RemainingDays = 21 - consumed + carried,
+                    PendingDays = 5 // the Pending request seeded below
                 };
                 for (var j = 0; j < 2; j++)
                 {

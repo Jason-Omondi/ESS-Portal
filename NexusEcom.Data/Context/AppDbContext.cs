@@ -42,7 +42,10 @@ namespace NexusEcom.Data.Context
             {
                 entity.HasKey(lb => lb.leaveBalanceId);
                 entity.Property(lb => lb.EmployeeId).IsRequired().HasMaxLength(50);
+                // Concurrency tokens: an UPDATE only succeeds if neither value changed since it was read,
+                // so two requests can't both reserve or approve against the same balance.
                 entity.Property(lb => lb.RemainingDays).IsConcurrencyToken();
+                entity.Property(lb => lb.PendingDays).IsConcurrencyToken();
                 entity.HasIndex(lb => new { lb.EmployeeId, lb.LeaveTypeId }).IsUnique();
             });
 

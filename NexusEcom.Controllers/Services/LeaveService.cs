@@ -57,30 +57,11 @@ namespace NexusEcom.Controllers.Services
             if (days > MaxDaysPerRequest)
                 throw new ArgumentException($"A single request can cover at most {MaxDaysPerRequest} days.");
 
-            // Every request belongs to a balance (the database enforces this with a foreign key).
-            var balance = await _leaveRepository.GetLeaveBalanceAsync(leaveDto.EmployeeId, leaveDto.LeaveTypeId)
-                ?? throw new ArgumentException("You have no leave balance for this leave type.");
+            // The balance check and the reservation happen atomically in the repository, so simultaneous
+            // requests can't together exceed the balance.
+            var leave = await _leaveRepository.SubmitLeaveRequestAsync(leaveDto.EmployeeId, leaveDto.LeaveTypeId, start, end, days);
 
-            var pending = await _leaveRepository.GetPendingDaysAsync(balance.leaveBalanceId);
-            if (days > balance.RemainingDays - pending)
-                throw new ArgumentException(
-                    $"Not enough leave days: {balance.RemainingDays} remaining, {pending} already requested, {days} asked for.");
-
-            var now = DateTime.UtcNow;
-            await _leaveRepository.AddLeaveRequestAsync(new Leave
-            {
-                EmployeeId = balance.EmployeeId,
-                leaveBalanceId = balance.leaveBalanceId,
-                LeaveTypeId = balance.LeaveTypeId,
-                StartDate = start,
-                EndDate = end,
-                TotalDays = days,
-                Status = LeaveStatus.Pending,
-                CreatedAt = now,
-                UpdatedAt = now
-            });
-
-            _logger.LogInformation("Leave request for {EmployeeId}: {Days} days from {Start:yyyy-MM-dd}", balance.EmployeeId, days, start);
+            _logger.LogInformation("Leave request for {EmployeeId}: {Days} days from {Start:yyyy-MM-dd}", leave.EmployeeId, days, start);
         }
 
         public Task UpdateLeaveStatusAsync(int leaveId, string status)

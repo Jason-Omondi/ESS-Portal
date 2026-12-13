@@ -10,6 +10,7 @@ namespace NexusEcom.Data.DataTransferObjects
         public int RemainingDays { get; set; }
         public int ConsumedDays { get; set; }
         public int CarriedForwardDays { get; set; }
+        public int PendingDays { get; set; }
     }
 
     public class CreateLeaveDto

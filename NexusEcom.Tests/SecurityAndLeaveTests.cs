@@ -54,10 +54,59 @@ public class SecurityAndLeaveTests(EssApp app) : IClassFixture<EssApp>
         var balance = await Data(await employee.GetAsync("/LeaveApplication/balance/T-LEAVE", ct));
         Assert.Equal(16, balance.GetProperty("remainingDays").GetInt32());
         Assert.Equal(5, balance.GetProperty("consumedDays").GetInt32());
+        Assert.Equal(0, balance.GetProperty("pendingDays").GetInt32());
 
         // A decided request can't be decided again (no double deduction).
         var again = await admin.PutAsJsonAsync($"/LeaveApplication/status/{leaveId}", new { status = "Approved" }, ct);
         Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+    }
+
+    // Regression for the load-test finding: 10 simultaneous requests booked 61 days against a 60-day balance.
+    [Fact]
+    public async Task Simultaneous_requests_cannot_overbook_the_balance()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (employee, _) = await app.CreateActivatedEmployeeAsync("T-RACE", annualLeaveDays: 5);
+
+        // 20 one-day requests at the same moment against a 5-day balance.
+        var responses = await Task.WhenAll(Enumerable.Range(0, 20).Select(i =>
+            employee.PostAsJsonAsync("/LeaveApplication/submit",
+                new { leaveTypeId = 1, startDate = $"2027-04-{i + 1:D2}", endDate = $"2027-04-{i + 1:D2}" }, ct)));
+
+        Assert.Equal(5, responses.Count(r => r.StatusCode == HttpStatusCode.OK));
+        Assert.All(responses, r => Assert.True(
+            r.StatusCode is HttpStatusCode.OK or HttpStatusCode.BadRequest or HttpStatusCode.Conflict,
+            $"unexpected {(int)r.StatusCode}"));
+
+        var balance = await Data(await employee.GetAsync("/LeaveApplication/balance/T-RACE", ct));
+        Assert.Equal(5, balance.GetProperty("pendingDays").GetInt32());
+        Assert.Equal(5, balance.GetProperty("remainingDays").GetInt32());
+    }
+
+    [Fact]
+    public async Task Rejecting_a_request_gives_the_days_back()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (employee, _) = await app.CreateActivatedEmployeeAsync("T-REJECT", annualLeaveDays: 3);
+
+        var first = await employee.PostAsJsonAsync("/LeaveApplication/submit",
+            new { leaveTypeId = 1, startDate = "2027-05-03", endDate = "2027-05-05" }, ct);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var leaveId = (await Data(first)).EnumerateArray().Single().GetProperty("leaveId").GetInt32();
+
+        // All 3 days are reserved, so another request doesn't fit...
+        var blocked = await employee.PostAsJsonAsync("/LeaveApplication/submit",
+            new { leaveTypeId = 1, startDate = "2027-06-01", endDate = "2027-06-01" }, ct);
+        Assert.Equal(HttpStatusCode.BadRequest, blocked.StatusCode);
+
+        // ...until HR rejects the first one.
+        var admin = app.ClientWithToken(await app.LoginAsync("EMP000", EssApp.AdminPassword));
+        Assert.Equal(HttpStatusCode.OK,
+            (await admin.PutAsJsonAsync($"/LeaveApplication/status/{leaveId}", new { status = "Rejected" }, ct)).StatusCode);
+
+        var retry = await employee.PostAsJsonAsync("/LeaveApplication/submit",
+            new { leaveTypeId = 1, startDate = "2027-06-01", endDate = "2027-06-01" }, ct);
+        Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
     }
 
     [Fact]
