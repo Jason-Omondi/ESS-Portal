@@ -1,0 +1,8 @@
+# Accepted image findings. Every entry MUST expire, so CI fails again and forces a re-check.
+vulnerabilities:
+  # glibc in Microsoft's .NET 10 chiseled base image; Ubuntu has 2.39-0ubuntu8.13, MCR has not rebuilt yet.
+  # Not reachable here: the bug needs a setuid (AT_SECURE) program, and the chiseled image has none,
+  # runs as non-root uid 1654, and the container uses no-new-privileges with all capabilities dropped.
+  - id: CVE-2026-136270
+    statement: "Base image not yet rebuilt by MCR; not exploitable without setuid binaries. Remove when the base image ships libc6 2.39-0ubuntu8.13."
+    expired_at: 2026-12-31

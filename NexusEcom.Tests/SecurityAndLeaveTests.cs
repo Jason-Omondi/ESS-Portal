@@ -89,9 +89,9 @@ public class SecurityAndLeaveTests(EssApp app) : IClassFixture<EssApp>
         var client = app.CreateClient();
 
         for (var i = 0; i < 5; i++)
-            await client.PostAsJsonAsync("/DataTransfer/Login", new { employeeNumber = "T-LOCK", password = "wrong-password-xx" }, ct);
+            await client.PostAsJsonAsync("/DataTransfer/Login", new { employeeNumber = "T-LOCK", password = EssApp.NewPassword() }, ct);
 
-        var correct = await client.PostAsJsonAsync("/DataTransfer/Login", new { employeeNumber = "T-LOCK", password = "Employee-Pass-2026" }, ct);
+        var correct = await client.PostAsJsonAsync("/DataTransfer/Login", new { employeeNumber = "T-LOCK", password = EssApp.EmployeePassword }, ct);
         Assert.Equal(HttpStatusCode.Unauthorized, correct.StatusCode);
     }
 
@@ -104,7 +104,7 @@ public class SecurityAndLeaveTests(EssApp app) : IClassFixture<EssApp>
 
         await Task.Delay(1100, ct); // tokens have one-second precision
         var change = await employee.PostAsJsonAsync("/DataTransfer/ChangePassword",
-            new { currentPassword = "Employee-Pass-2026", newPassword = "Brand-New-Pass-2027" }, ct);
+            new { currentPassword = EssApp.EmployeePassword, newPassword = EssApp.NewPassword() }, ct);
         Assert.Equal(HttpStatusCode.OK, change.StatusCode);
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await employee.GetAsync("/LeaveApplication/balance/T-ROTATE", ct)).StatusCode);
@@ -141,8 +141,8 @@ public class SecurityAndLeaveTests(EssApp app) : IClassFixture<EssApp>
     {
         var ct = TestContext.Current.CancellationToken;
         var client = app.CreateClient();
-        var unknown = await client.PostAsJsonAsync("/DataTransfer/Login", new { employeeNumber = "NOPE-404", password = "whatever-123" }, ct);
-        var wrong = await client.PostAsJsonAsync("/DataTransfer/Login", new { employeeNumber = "EMP000", password = "whatever-123" }, ct);
+        var unknown = await client.PostAsJsonAsync("/DataTransfer/Login", new { employeeNumber = "NOPE-404", password = EssApp.NewPassword() }, ct);
+        var wrong = await client.PostAsJsonAsync("/DataTransfer/Login", new { employeeNumber = "EMP000", password = EssApp.NewPassword() }, ct);
 
         Assert.Equal(HttpStatusCode.Unauthorized, unknown.StatusCode);
         Assert.Equal(await unknown.Content.ReadAsStringAsync(ct), await wrong.Content.ReadAsStringAsync(ct));
@@ -158,7 +158,7 @@ public class RateLimitTests(StrictRateLimitEssApp app) : IClassFixture<StrictRat
         var client = app.CreateClient();
         var codes = new List<HttpStatusCode>();
         for (var i = 0; i < 5; i++)
-            codes.Add((await client.PostAsJsonAsync("/DataTransfer/Login", new { employeeNumber = "NOPE", password = "whatever-123" }, ct)).StatusCode);
+            codes.Add((await client.PostAsJsonAsync("/DataTransfer/Login", new { employeeNumber = "NOPE", password = EssApp.NewPassword() }, ct)).StatusCode);
 
         Assert.Contains(HttpStatusCode.TooManyRequests, codes);
     }

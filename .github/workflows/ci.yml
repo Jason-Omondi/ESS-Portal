@@ -115,6 +115,7 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+          trivyignores: .trivyignore.yaml   # expiring, documented exceptions only
 
       - name: Log in to GHCR
         if: github.event_name == 'push'

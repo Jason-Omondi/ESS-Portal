@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -12,13 +13,18 @@ namespace NexusEcom.Tests;
 /// </summary>
 public class EssApp : WebApplicationFactory<Program>
 {
-    public const string AdminPassword = "Test-Admin-Password-123";
+    // Generated per test run: no credentials (even fake ones) live in the source.
+    public static string NewPassword() => "T-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12));
+    public static readonly string AdminPassword = NewPassword();
+    public static readonly string EmployeePassword = NewPassword();
+    private static readonly string SigningKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
+
     protected virtual int AuthPermitsPerMinute => 10_000;
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
-        builder.UseSetting("JwtSettings:SecretKey", "test-only-signing-key-0123456789-abcdefghijklmnop");
+        builder.UseSetting("JwtSettings:SecretKey", SigningKey);
         builder.UseSetting("Bootstrap:AdminPassword", AdminPassword);
         builder.UseSetting("RateLimiting:AuthPermitsPerMinute", AuthPermitsPerMinute.ToString());
         builder.UseSetting("SecretsPath", Path.Combine(Path.GetTempPath(), "ess-tests-no-secrets"));
@@ -48,7 +54,7 @@ public class EssApp : WebApplicationFactory<Program>
     public async Task<(HttpClient Employee, string Token)> CreateActivatedEmployeeAsync(
         string employeeNumber, string role = "Employee", int annualLeaveDays = 21)
     {
-        const string password = "Employee-Pass-2026";
+        var password = EmployeePassword;
         var admin = ClientWithToken(await LoginAsync("EMP000", AdminPassword));
 
         (await admin.PostAsJsonAsync("/DataTransfer/CreateEmployee", new
