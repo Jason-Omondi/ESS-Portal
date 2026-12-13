@@ -1,0 +1,23 @@
+# ESS Portal site. Copied to /opt/nexus/caddy/sites/ on the server.
+{$ESS_DOMAIN} {
+	import security_headers
+	import block_internal
+	import json_logs
+
+	# Blazor (static server rendering) + JSON API, all same-origin.
+	header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+
+	# Compress static assets only. API responses carry tokens, so they are left uncompressed (BREACH).
+	@static path /_framework/* /_content/* *.css *.js *.svg *.png *.ico *.woff2
+	encode @static zstd gzip
+
+	request_body {
+		max_size 1MB
+	}
+
+	reverse_proxy ess:8080 {
+		health_uri /alive
+		health_interval 15s
+		health_timeout 3s
+	}
+}

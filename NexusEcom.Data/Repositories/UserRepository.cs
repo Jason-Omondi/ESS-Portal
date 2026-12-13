@@ -1,341 +1,225 @@
-﻿
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using NexusEcom.Data.Context;
 using NexusEcom.Data.DataTransferObjects;
 using NexusEcom.Data.Entities;
 using NexusEcom.Data.Repositories.Interfaces;
-using System.Security.Cryptography.X509Certificates;
+using System.Security.Cryptography;
 
 namespace NexusEcom.Data.Repositories
 {
     public class UserRepository : IUserRepository
     {
-        private readonly AppDbContext appDbContext;
+        // Lockout policy: 5 wrong passwords lock the account for 15 minutes.
+        private const int MaxFailedLogins = 5;
+        private static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
 
-        public UserRepository(AppDbContext appDbContext)
+        // Verified when the employee doesn't exist or has no password, so a login takes the same time
+        // either way and response timing can't reveal which employee numbers are registered.
+        private static readonly string DummyHash = BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N"));
+
+        // Unambiguous characters only (no 0/O, 1/I/L) so codes can be read out or typed by hand.
+        private const string ActivationAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+        private readonly AppDbContext db;
+        private readonly ILogger<UserRepository> logger;
+
+        public UserRepository(AppDbContext db, ILogger<UserRepository> logger)
         {
-            this.appDbContext = appDbContext;
+            this.db = db;
+            this.logger = logger;
         }
 
-        public async Task<User?> GetByEmailAsync(string email)
+        public Task<User?> GetByEmailAsync(string email) =>
+            db.Users.FirstOrDefaultAsync(u => u.Email == email);
+
+        public Task<User?> GetByEmpNoAsync(string empNo) =>
+            db.Users.FirstOrDefaultAsync(u => u.EmployeeNumber == empNo);
+
+        public async Task<List<UserDto>> GetAllUsersAsync(int pageNumber, int pageSize)
         {
-            try
-            {
-                return await appDbContext.Users.FirstOrDefaultAsync(u => u.Email == email);
-            }
-            catch (Exception ex)
-
-            {
-                Console.WriteLine($"Error retreiving user: {ex.Message}");
-                return null;
-            }
-        }
-
-        public async Task<User?> GetByEmpNoAsync(string empNo)
-        {
-            try
-            {
-                return await appDbContext.Users.FirstOrDefaultAsync(u => u.EmployeeNumber == empNo);
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error retreiving user: {ex.Message}");
-                return null;
-            }
-        }
-
-
-
-        public async Task<bool> AddUserAsync(User user)
-        {
-            try
-            {
-                await appDbContext.Users.AddAsync(user);
-                await appDbContext.SaveChangesAsync();
-                return true;
-            }
-            catch (DbUpdateException ex)
-            {
-                Console.WriteLine($"Database update error while creating user: {ex.Message}");
-                return false; // Operation failed
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error creating a user: {ex.Message}");
-                return false;
-            }
-
-        }
-
-        public async Task<bool> UpdateUserAsync(UserDto user)
-        {
-            try
-            {
-                if (user == null) 
-                {
-                    Console.WriteLine("Cannot update empty user bro!");
-                    return false;
-                }
-
-                // UserId (int) is the key, so look up by employee number explicitly.
-                var existingUser = await appDbContext.Users.FirstOrDefaultAsync(u => u.EmployeeNumber == user.EmployeeNumber);
-                if (existingUser == null)
-                {
-                    Console.WriteLine($"User {user.EmployeeNumber} not found.");
-                    return false;
-                }
-
-                if (!string.IsNullOrWhiteSpace(user.Email))
-                    existingUser.Email = user.Email;
-
-                //if (!string.IsNullOrWhiteSpace(user.PasswordHash))
-                //    existingUser.PasswordHash = user.PasswordHash;
-
-                // Role values are validated by the (admin-only) controller before reaching here.
-                if (!string.IsNullOrWhiteSpace(user.Role))
-                    existingUser.Role = user.Role;
-
-                if (!string.IsNullOrWhiteSpace(user.FullName))
-                    existingUser.FullName = user.FullName;
-
-                if (!string.IsNullOrWhiteSpace(user.PhoneNumber))
-                    existingUser.PhoneNumber = user.PhoneNumber;
-
-                // EmployeeNumber is the identifier used for lookups, tokens and leave records - not editable here.
-
-                appDbContext.Users.Update(existingUser);
-                await appDbContext.SaveChangesAsync();
-                return true;
-
-            }
-            catch (DbUpdateException ex)
-            {
-                Console.WriteLine($"Database update error while updating user ID {user.EmployeeNumber}: {ex.Message}");
-                return false; // Operation failed
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Unexpected error in UpdateUserAsync: {ex.Message}");
-                return false;
-            }
-
-        }
-
-        public async Task<bool> DeleteUserAsync(string employeeId)
-        {
-            try
-            {
-                var user = await appDbContext.Users.FirstOrDefaultAsync(u => u.EmployeeNumber == employeeId);
-                if (user == null)
-                {
-                    Console.WriteLine($"User with ID {employeeId} not found.");
-                    return false; 
-                }
-
-                appDbContext.Users.Remove(user);
-                await appDbContext.SaveChangesAsync();
-                return true;
-            }
-            catch (DbUpdateException ex)
-            {
-                Console.WriteLine($"Database update error while deleting user ID {employeeId}: {ex.Message}");
-                return false;
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Unexpected error in DeleteUserAsync: {ex.Message}");
-                return false;
-            }
-        }
-
-        public async Task<List<UserDto>> GetAllUsersAsync(int pageNumber = 1, int pageSize = 10)
-        {
-            try
-            {
-                var list = await appDbContext.Users
-                    .Skip((pageNumber - 1) * pageSize)
-                    .Take(pageSize)
-                    .ToListAsync();
-
-                // Map each User entity to a UserDto
-                var userDtos = list.Select(user => new UserDto
+            return await db.Users
+                .AsNoTracking()
+                .OrderBy(u => u.EmployeeNumber)
+                .Skip((pageNumber - 1) * pageSize)
+                .Take(pageSize)
+                .Select(user => new UserDto
                 {
                     Email = user.Email,
                     EmployeeNumber = user.EmployeeNumber,
                     Role = user.Role,
-                    //UserId = user.UserId,
                     FullName = user.FullName,
                     PhoneNumber = user.PhoneNumber,
-                    //CreatedAt = user.CreatedAt
-                }).ToList();
-
-                return userDtos;
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error retrieving users: {ex.Message}");
-                return new List<UserDto>();
-            }
+                })
+                .ToListAsync();
         }
 
-        public async Task<List<User>> GetAllUsersAsync()
+        public async Task<bool> CreateEmployeeAsync(CreateEmployeeDto e)
         {
-            try
-            {
-                var data = await appDbContext.Users.ToListAsync();
-                return data;
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error retrieving users: {ex.Message}");
-                return new List<User>(); // Return an empty list to ensure the calling code doesn't break
-            }
-        }
-
-        public async Task<List<User>> GetAllUsersWithFiltersAsync(string? role = null, string? emailContains = null)
-        {
-            try
-            {
-                var query = appDbContext.Users.AsQueryable();
-
-                if (!string.IsNullOrWhiteSpace(role))
-                    query = query.Where(u => u.Role.Equals(role, StringComparison.OrdinalIgnoreCase));
-
-                if (!string.IsNullOrWhiteSpace(emailContains))
-                    query = query.Where(u => u.Email.Contains(emailContains, StringComparison.OrdinalIgnoreCase));
-
-                return await query.ToListAsync();
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error retrieving filtered users: {ex.Message}");
-                return new List<User>();
-            }
-        }
-
-
-        public async Task<bool> ValidateUserPasswordAsync(string email, string password)
-        {
-            try
-            {
-
-                var data = await appDbContext.Users.FirstOrDefaultAsync(u => u.EmployeeNumber == email);
-                if (data == null)
-                {
-                    return false; // User not found
-                }
-
-
-                //extract current user by email
-                var user = await GetByEmailAsync(data.Email);
-                if (user == null)
-                {
-                    return false; // User not found
-                }
-
-                return BCrypt.Net.BCrypt.Verify(password, user.PasswordHash); // Validate password hash
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error validating password: {ex.Message}");
+            var number = e.EmployeeNumber.Trim().ToUpperInvariant();
+            var email = e.Email.Trim().ToLowerInvariant();
+            if (await db.Users.AnyAsync(u => u.EmployeeNumber == number || u.Email == email))
                 return false;
-            }
-        }
 
-        public async Task<bool> ResetPasswordAsync(int userId, string newPassword)
-        {
-            //TODO: email verification b4 password reset
+            var now = DateTime.UtcNow;
+            db.Users.Add(new User
+            {
+                EmployeeNumber = number,
+                Email = email,
+                FullName = e.FullName.Trim(),
+                PhoneNumber = e.PhoneNumber.Trim(),
+                Role = e.Role,
+                CreatedAt = now,
+                TokensValidAfter = now
+            });
+            db.LeaveBalances.Add(new LeaveBalance
+            {
+                EmployeeId = number,
+                LeaveTypeId = 1, // annual leave
+                TotalEntitlementDays = e.AnnualLeaveDays,
+                RemainingDays = e.AnnualLeaveDays
+            });
+
             try
             {
-                var user = await appDbContext.Users.FindAsync(userId);
-                if (user == null)
-                {
-                    Console.WriteLine($"User with ID {userId} not found.");
-                    return false;
-                }
-
-                user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
-                appDbContext.Users.Update(user);
-                await appDbContext.SaveChangesAsync();
+                await db.SaveChangesAsync();
                 return true;
             }
-            catch (Exception ex)
+            catch (DbUpdateException ex)
             {
-                Console.WriteLine($"Error resetting password: {ex.Message}");
+                // A concurrent request created the same employee number or email (unique indexes).
+                logger.LogWarning(ex, "Could not create employee {EmployeeNumber}", number);
                 return false;
             }
         }
 
-        public async Task<bool> IsEmailRegisteredAsync(string email)
+        public async Task<bool> UpdateUserAsync(UserDto user)
         {
+            var existingUser = await db.Users.FirstOrDefaultAsync(u => u.EmployeeNumber == user.EmployeeNumber);
+            if (existingUser == null) return false;
+
+            if (!string.IsNullOrWhiteSpace(user.Email))
+                existingUser.Email = user.Email.Trim().ToLowerInvariant();
+
+            // Role values are validated by the (admin-only) controller before reaching here.
+            if (!string.IsNullOrWhiteSpace(user.Role) && user.Role != existingUser.Role)
+            {
+                existingUser.Role = user.Role;
+                existingUser.TokensValidAfter = DateTime.UtcNow; // old tokens carry the old role
+            }
+
+            if (!string.IsNullOrWhiteSpace(user.FullName))
+                existingUser.FullName = user.FullName.Trim();
+
+            if (!string.IsNullOrWhiteSpace(user.PhoneNumber))
+                existingUser.PhoneNumber = user.PhoneNumber.Trim();
+
+            // EmployeeNumber is the identifier used for lookups, tokens and leave records - not editable.
             try
             {
-                return await appDbContext.Users.AnyAsync(u => u.Email == email);
+                await db.SaveChangesAsync();
+                return true;
             }
-            catch (Exception ex)
+            catch (DbUpdateException ex)
             {
-                Console.WriteLine($"Error checking if email is registered: {ex.Message}");
+                logger.LogWarning(ex, "Could not update user {EmployeeNumber}", user.EmployeeNumber);
                 return false;
             }
         }
-    
+
+        public async Task<bool> DeleteUserAsync(string employeeId)
+        {
+            var user = await db.Users.FirstOrDefaultAsync(u => u.EmployeeNumber == employeeId);
+            if (user == null) return false;
+
+            db.Users.Remove(user);
+            await db.SaveChangesAsync();
+            return true;
+        }
+
+        public async Task<LoginOutcome> ValidateUserPasswordAsync(string employeeNo, string password)
+        {
+            var user = await db.Users.FirstOrDefaultAsync(u => u.EmployeeNumber == employeeNo);
+            var now = DateTime.UtcNow;
+
+            if (user == null || string.IsNullOrEmpty(user.PasswordHash))
+            {
+                BCrypt.Net.BCrypt.Verify(password, DummyHash); // equalise timing
+                return LoginOutcome.InvalidCredentials;
+            }
+
+            if (user.LockoutEndsAt > now)
+            {
+                BCrypt.Net.BCrypt.Verify(password, DummyHash);
+                return LoginOutcome.LockedOut;
+            }
+
+            if (!BCrypt.Net.BCrypt.Verify(password, user.PasswordHash))
+            {
+                user.FailedLoginCount++;
+                if (user.FailedLoginCount >= MaxFailedLogins)
+                {
+                    user.LockoutEndsAt = now.Add(LockoutDuration);
+                    user.FailedLoginCount = 0;
+                    logger.LogWarning("Account {EmployeeNumber} locked after {Count} failed logins", employeeNo, MaxFailedLogins);
+                }
+                await db.SaveChangesAsync();
+                return LoginOutcome.InvalidCredentials;
+            }
+
+            user.FailedLoginCount = 0;
+            user.LockoutEndsAt = null;
+            user.LastLogin = now;
+            await db.SaveChangesAsync();
+            return LoginOutcome.Success;
+        }
+
+        public async Task<bool> IsTokenStillValidAsync(string employeeNo, string role, DateTime issuedAtUtc)
+        {
+            var user = await db.Users.AsNoTracking()
+                .Where(u => u.EmployeeNumber == employeeNo)
+                .Select(u => new { u.Role, u.TokensValidAfter })
+                .FirstOrDefaultAsync();
+
+            if (user == null || user.Role != role) return false;
+
+            // JWT times have one-second precision.
+            var validAfter = user.TokensValidAfter.AddTicks(-(user.TokensValidAfter.Ticks % TimeSpan.TicksPerSecond));
+            return issuedAtUtc >= validAfter;
+        }
+
         /// <summary>
         /// Activates an employee account. Knowing an employee number is NOT enough: the caller must
         /// also present the one-time activation code an administrator issued for that employee.
         /// </summary>
         public async Task<bool> RegisterUserIfUserExists(string employeeNo, string activationCode, string password)
         {
-            try
+            var existingUser = await db.Users.FirstOrDefaultAsync(u => u.EmployeeNumber == employeeNo);
+
+            if (existingUser == null || !string.IsNullOrWhiteSpace(existingUser.PasswordHash))
             {
-                var existingUser = await appDbContext.Users.FirstOrDefaultAsync(u => u.EmployeeNumber == employeeNo);
-
-                if (existingUser == null)
-                {
-                    Console.WriteLine($"User is not part of us!");
-                    return false;
-                }
-
-                //check if the existing user has a password, if so then user is already registered, if not then we can set password
-                if(!string.IsNullOrWhiteSpace(existingUser.PasswordHash))
-                {
-                    Console.WriteLine($"User {employeeNo} is already registered!");
-                    return false;
-                }
-
-                if (string.IsNullOrWhiteSpace(activationCode)
-                    || string.IsNullOrEmpty(existingUser.ActivationCodeHash)
-                    || existingUser.ActivationCodeExpiresAt == null
-                    || existingUser.ActivationCodeExpiresAt <= DateTime.UtcNow
-                    || !BCrypt.Net.BCrypt.Verify(activationCode.Trim().ToUpperInvariant(), existingUser.ActivationCodeHash))
-                {
-                    Console.WriteLine($"Invalid or expired activation code for {employeeNo}.");
-                    return false;
-                }
-
-                existingUser.PasswordHash = BCrypt.Net.BCrypt.HashPassword(password);
-                // One-time use: the code is consumed on successful activation.
-                existingUser.ActivationCodeHash = null;
-                existingUser.ActivationCodeExpiresAt = null;
-
-                appDbContext.Users.Update(existingUser);
-                await appDbContext.SaveChangesAsync();
-                return true;
-
-            }
-            catch (DbUpdateException ex)
-            {
-                Console.WriteLine($"Database error during registration: {ex.Message}");
+                BCrypt.Net.BCrypt.Verify(activationCode, DummyHash); // same timing for unknown / already registered
                 return false;
             }
-            catch (Exception ex)
+
+            if (string.IsNullOrWhiteSpace(activationCode)
+                || string.IsNullOrEmpty(existingUser.ActivationCodeHash)
+                || existingUser.ActivationCodeExpiresAt == null
+                || existingUser.ActivationCodeExpiresAt <= DateTime.UtcNow
+                || !BCrypt.Net.BCrypt.Verify(activationCode.Trim().ToUpperInvariant(), existingUser.ActivationCodeHash))
             {
-                Console.WriteLine($"Error checking if email is registered: {ex.Message}");
                 return false;
             }
+
+            existingUser.PasswordHash = BCrypt.Net.BCrypt.HashPassword(password);
+            // One-time use: the code is consumed on successful activation.
+            existingUser.ActivationCodeHash = null;
+            existingUser.ActivationCodeExpiresAt = null;
+            existingUser.TokensValidAfter = DateTime.UtcNow;
+
+            await db.SaveChangesAsync();
+            return true;
         }
-
-        // Unambiguous characters only (no 0/O, 1/I/L) so codes can be read out or typed by hand.
-        private const string ActivationAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
         /// <summary>
         /// Generates a one-time activation code for an employee who has not registered yet.
@@ -344,94 +228,56 @@ namespace NexusEcom.Data.Repositories
         /// </summary>
         public async Task<string?> IssueActivationCodeAsync(string employeeNo, TimeSpan validFor)
         {
-            var user = await appDbContext.Users.FirstOrDefaultAsync(u => u.EmployeeNumber == employeeNo);
+            var user = await db.Users.FirstOrDefaultAsync(u => u.EmployeeNumber == employeeNo);
             if (user == null || !string.IsNullOrWhiteSpace(user.PasswordHash))
                 return null;
 
-            var code = System.Security.Cryptography.RandomNumberGenerator.GetString(ActivationAlphabet, 12);
+            var code = RandomNumberGenerator.GetString(ActivationAlphabet, 12);
             user.ActivationCodeHash = BCrypt.Net.BCrypt.HashPassword(code);
             user.ActivationCodeExpiresAt = DateTime.UtcNow.Add(validFor);
-            await appDbContext.SaveChangesAsync();
+            await db.SaveChangesAsync();
             return code;
         }
 
-        /// <summary>Sets a password directly (used only for the configured admin bootstrap at startup).</summary>
-        public async Task<bool> SetPasswordAsync(string employeeNo, string password)
+        public async Task<bool> ChangePasswordAsync(string employeeNo, string currentPassword, string newPassword)
         {
-            var user = await appDbContext.Users.FirstOrDefaultAsync(u => u.EmployeeNumber == employeeNo);
-            if (user == null) return false;
-            user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(password);
-            user.ActivationCodeHash = null;
-            user.ActivationCodeExpiresAt = null;
-            await appDbContext.SaveChangesAsync();
+            if (await ValidateUserPasswordAsync(employeeNo, currentPassword) != LoginOutcome.Success)
+                return false;
+
+            var user = await db.Users.FirstAsync(u => u.EmployeeNumber == employeeNo);
+            user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
+            user.TokensValidAfter = DateTime.UtcNow; // sign out every other session
+            await db.SaveChangesAsync();
             return true;
         }
 
+        public async Task EnsureBootstrapAdminAsync(string employeeNo, string email, string password)
+        {
+            var admin = await db.Users.FirstOrDefaultAsync(u => u.EmployeeNumber == employeeNo);
+            var now = DateTime.UtcNow;
+            if (admin == null)
+            {
+                admin = new User
+                {
+                    EmployeeNumber = employeeNo,
+                    Email = email,
+                    FullName = "System Admin",
+                    PhoneNumber = "-",
+                    Role = "Admin",
+                    CreatedAt = now
+                };
+                db.Users.Add(admin);
+            }
+
+            // Only the first time: a password the admin has since changed is never overwritten on restart.
+            if (string.IsNullOrEmpty(admin.PasswordHash))
+            {
+                admin.PasswordHash = BCrypt.Net.BCrypt.HashPassword(password);
+                admin.TokensValidAfter = now;
+                logger.LogInformation("Bootstrap admin {EmployeeNumber} initialised", employeeNo);
+            }
+
+            await db.SaveChangesAsync();
+        }
     }
 }
-
-
-//public async Task<User?> GetByEmailAsync(string email)
-//{
-//    try
-//    {
-//        return await appDbContext.Users.FirstOrDefaultAsync(u => u.Email == email);
-//    }
-//    catch (Exception ex) 
-//    {
-//    Console.WriteLine(ex.Message);
-//        throw;
-//    }
-//}
-
-//public async Task AddUserAsync(User user)
-//{
-//    try
-//    {
-//        await appDbContext.Users.AddAsync(user);
-//        await appDbContext.SaveChangesAsync();
-//    }
-//    catch (Exception ex)
-//    {
-//        Console.WriteLine(ex.ToString());
-//        throw;
-//    }
-
-//}
-
-
-//public async Task<bool> RegisterUserAsync(UserDto userDto)
-//{
-//    try
-//    {
-//        if (await IsEmailRegisteredAsync(userDto.Email))
-//        {
-//            Console.WriteLine("Email is already registered.");
-//            return false;
-//        }
-
-//        var user = new User
-//        {
-//            Email = userDto.Email,
-//            PasswordHash = BCrypt.Net.BCrypt.HashPassword(userDto.Password),
-//            Role = userDto.Role,
-//            EmployeeNumber = userDto.EmployeeNumber ?? string.Empty,
-//            CreatedAt = DateTime.UtcNow,
-//            FullName = userDto.FullName,
-//            PhoneNumber = userDto.PhoneNumber
-//        };
-
-//        if (!await AddUserAsync(user))
-//        {
-//            return false;
-//        }
-//        return true;
-
-//    }
-//    catch (Exception ex) 
-//    {
-//        Console.WriteLine($"not my codes fault: {ex.Message}");
-//        return false;
-//    }
-//}
-

@@ -1,0 +1,45 @@
+name: Deploy
+
+# Manual, approval-gated deploy of an image that CI already built, scanned and pushed.
+# The 'production' environment requires the code owner's approval before this job gets its secrets.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit SHA on main to deploy (its image must exist in GHCR)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Validate input
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full 40-character commit SHA"; exit 1; }
+
+      # The deploy key can only run /opt/nexus/bin/deploy.sh on the server (SSH forced command),
+      # and the server's host key is pinned, so a spoofed server is rejected.
+      - name: Deploy over SSH
+        env:
+          SHA: ${{ inputs.sha }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes \
+              "deploy@$DEPLOY_HOST" ess "$SHA"
+          rm -f ~/.ssh/deploy_key

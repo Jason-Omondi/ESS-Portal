@@ -51,9 +51,10 @@ public static class Extensions
             })
             .WithTracing(tracing =>
             {
-                tracing.AddAspNetCoreInstrumentation()
-                    // Uncomment the following line to enable gRPC instrumentation (requires the OpenTelemetry.Instrumentation.GrpcNetClient package)
-                    //.AddGrpcClientInstrumentation()
+                tracing.AddAspNetCoreInstrumentation(o =>
+                        // Don't trace health probes - they run every few seconds.
+                        o.Filter = ctx => !ctx.Request.Path.StartsWithSegments("/health")
+                                       && !ctx.Request.Path.StartsWithSegments("/alive"))
                     .AddHttpClientInstrumentation();
             });
 
@@ -92,19 +93,17 @@ public static class Extensions
 
     public static WebApplication MapDefaultEndpoints(this WebApplication app)
     {
-        // Adding health checks endpoints to applications in non-development environments has security implications.
-        // See https://aka.ms/dotnet/aspire/healthchecks for details before enabling these endpoints in non-development environments.
-        if (app.Environment.IsDevelopment())
-        {
-            // All health checks must pass for app to be considered ready to accept traffic after starting
-            app.MapHealthChecks("/health");
+        // Mapped in every environment so Docker and the reverse proxy can probe the container.
+        // They only ever answer "Healthy"/"Unhealthy" (no details), and the public Caddy site does not expose them.
 
-            // Only health checks tagged with the "live" tag must pass for app to be considered alive
-            app.MapHealthChecks("/alive", new HealthCheckOptions
-            {
-                Predicate = r => r.Tags.Contains("live")
-            });
-        }
+        // All health checks (including the database) must pass for the app to be ready for traffic.
+        app.MapHealthChecks("/health").DisableHttpMetrics();
+
+        // Only checks tagged "live" must pass for the process to be considered alive.
+        app.MapHealthChecks("/alive", new HealthCheckOptions
+        {
+            Predicate = r => r.Tags.Contains("live")
+        }).DisableHttpMetrics();
 
         return app;
     }

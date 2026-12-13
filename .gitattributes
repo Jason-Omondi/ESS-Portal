@@ -61,3 +61,11 @@
 #*.PDF   diff=astextplain
 #*.rtf   diff=astextplain
 #*.RTF   diff=astextplain
+
+# Deploy files run on Linux: always LF
+*.sh text eol=lf
+Dockerfile text eol=lf
+Caddyfile text eol=lf
+*.caddy text eol=lf
+deploy/** text eol=lf
+

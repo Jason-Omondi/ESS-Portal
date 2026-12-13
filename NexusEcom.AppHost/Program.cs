@@ -1,13 +1,14 @@
+// Local development orchestration (needs Docker): a PostgreSQL container plus the ESS app,
+// wired together with the same "EssDb" connection string name production uses.
+// Run without the AppHost (dotnet run --project NexusEcom) to use the in-memory demo database instead.
 var builder = DistributedApplication.CreateBuilder(args);
 
-builder.AddProject<Projects.NexusEcom>("nexusecom");
+var essDb = builder.AddPostgres("postgres")
+    .WithDataVolume("ess-postgres-dev")
+    .AddDatabase("EssDb", databaseName: "ess");
 
-try
-{
-    builder.Build().Run();
-}
-catch (Exception ex)
-{
-    Console.WriteLine($"Detailed Error: {ex}");
-    Console.WriteLine($"Inner Exception: {ex.InnerException}");
-}
+builder.AddDotnetProject("nexusecom", "../NexusEcom/NexusEcom.csproj")
+    .WithReference(essDb)
+    .WaitFor(essDb);
+
+builder.Build().Run();

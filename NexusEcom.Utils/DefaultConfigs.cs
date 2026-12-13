@@ -27,6 +27,9 @@ namespace NexusEcom.Utils
         // Rate-limiter policy applied to login/register.
         public const string AUTH_RATE_LIMIT_POLICY = "auth";
 
+        // The built-in administrator account created on first start (password from Bootstrap:AdminPassword).
+        public const string BOOTSTRAP_ADMIN_EMPLOYEE_NUMBER = "EMP000";
+
         private static SymmetricSecurityKey? _signingKey;
         private static string? _issuer;
         private static string? _audience;
@@ -63,10 +66,10 @@ namespace NexusEcom.Utils
             public int status { get; set; }
             public string message { get; set; }
             public bool res { get; set; }
-            public string return_value { get; set; }
-            public object data { get; set; }
+            public string? return_value { get; set; }
+            public object? data { get; set; }
 
-            public DefaultResponse(int status, string message, string return_value, object data = null, bool res = false)
+            public DefaultResponse(int status, string message, string? return_value, object? data = null, bool res = false)
             {
                 this.status = status;
                 this.message = message;
@@ -95,11 +98,14 @@ namespace NexusEcom.Utils
                 new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
             };
 
+            // notBefore doubles as the issue time that per-request revocation checks compare against.
+            var now = DateTime.UtcNow;
             var token = new JwtSecurityToken(
                 issuer: _issuer,
                 audience: _audience,
                 claims: claims,
-                expires: DateTime.UtcNow.AddHours(_tokenExpiryInHours),
+                notBefore: now,
+                expires: now.AddHours(_tokenExpiryInHours),
                 signingCredentials: credentials);
 
             return new JwtSecurityTokenHandler().WriteToken(token);

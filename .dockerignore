@@ -1,0 +1,12 @@
+**/bin/
+**/obj/
+**/.vs/
+**/*.user
+.git/
+.github/
+deploy/
+NexusEcom.Tests/
+NexusEcom.AppHost/
+**/appsettings.Development.json
+**/secrets/
+*.md

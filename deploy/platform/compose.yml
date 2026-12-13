@@ -1,0 +1,104 @@
+# Shared platform for the $12 server: Caddy (HTTPS + security headers) and PostgreSQL.
+# The apps (ESS, shop) run as separate Compose projects that join these networks.
+#
+#   sudo docker compose --env-file /opt/nexus/platform/.env -f /opt/nexus/platform/compose.yml up -d
+#
+# Only Caddy publishes ports (80/443). PostgreSQL is on an internal network with no route to the internet
+# and no published port. Never publish another port: Docker-published ports bypass ufw.
+name: nexus-platform
+
+services:
+  caddy:
+    image: caddy:2.10-alpine
+    container_name: nexus-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      ESS_DOMAIN: ${ESS_DOMAIN}
+      SHOP_DOMAIN: ${SHOP_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /opt/nexus/caddy/sites:/etc/caddy/sites:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      edge:
+        ipv4_address: 172.30.0.2
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    pids_limit: 200
+
+  postgres:
+    image: postgres:18-alpine
+    container_name: nexus-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      # Network logins need a SCRAM password; the in-container socket only admits the matching OS user (peer).
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=peer
+    secrets: [postgres_password, ess_db_password, shop_db_password]
+    # Sized for a 2 GB VPS shared with two .NET apps.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=512MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=50
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - log_min_duration_statement=500
+    volumes:
+      - pg-data:/var/lib/postgresql
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    shm_size: 128m
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    pids_limit: 300
+
+networks:
+  # Caddy <-> apps. Fixed subnet so the apps trust X-Forwarded-* only from Caddy's address range.
+  edge:
+    name: nexus-edge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+  # Apps <-> PostgreSQL. 'internal' = no outbound internet access from this network.
+  data:
+    name: nexus-data
+    internal: true
+
+volumes:
+  caddy-data:
+  caddy-config:
+  pg-data:
+    name: nexus-pg-data
+
+secrets:
+  postgres_password:
+    file: /opt/nexus/secrets/postgres_password
+  ess_db_password:
+    file: /opt/nexus/secrets/ess_db_password
+  shop_db_password:
+    file: /opt/nexus/secrets/shop_db_password
