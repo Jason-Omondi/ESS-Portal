@@ -1,0 +1,26 @@
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # Stay on the .NET 10 LTS line: patch and minor updates together, majors one by one.
+      dotnet-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # .NET 11+ packages only target net11.0; move framework versions deliberately, not via a bot.
+      - dependency-name: "Microsoft.*"
+        update-types: [version-update:semver-major]
+      - dependency-name: "Npgsql.*"
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

@@ -1,16 +1,23 @@
-﻿
-using NexusEcom.Data.Entities;
+﻿using NexusEcom.Data.Entities;
 
 namespace NexusEcom.DataAccess.Repositories.Interfaces
 {
     public interface ILeaveRepository
     {
-        Task<LeaveBalance> GetLeaveBalanceByEmployeeIdAsync(string employeeId); // View Current Leave Balance
-        Task AddLeaveRequestAsync(Leave leave); // Submit Leave Request
-        Task<List<Leave>> GetLeaveRequestsByEmployeeIdAsync(string employeeId); // Track Leave Balances
-        Task<List<Leave>> GetAllLeaveRequestsAsync(); // HR Admin: View all leave requests
-        Task<Leave> GetLeaveRequestByIdAsync(int leaveId); // HR Admin: View a specific leave request
-        Task UpdateLeaveStatusAsync(int leaveId, string status, string comments); // Approve/Reject Leave
-        Task<List<Leave>> GetLeavesByCriteriaAsync(DateTime startDate, DateTime endDate, string? employeeId, int? leaveTypeId); // Generate Leave Reports
+        Task<LeaveBalance?> GetLeaveBalanceByEmployeeIdAsync(string employeeId);
+        Task<LeaveBalance?> GetLeaveBalanceAsync(string employeeId, int leaveTypeId);
+        Task<int> GetPendingDaysAsync(int leaveBalanceId);
+        Task AddLeaveRequestAsync(Leave leave);
+        Task<List<Leave>> GetLeaveRequestsByEmployeeIdAsync(string employeeId);
+        Task<List<Leave>> GetAllLeaveRequestsAsync(int pageNumber, int pageSize);
+
+        /// <summary>
+        /// Moves a Pending request to Approved or Rejected. Approval deducts the days from the balance.
+        /// Throws KeyNotFoundException, InvalidOperationException (not pending / not enough days) or
+        /// DbUpdateConcurrencyException (someone else changed it at the same time).
+        /// </summary>
+        Task UpdateLeaveStatusAsync(int leaveId, string status);
+
+        Task<List<Leave>> GetLeavesByCriteriaAsync(DateTime startDate, DateTime endDate, string? employeeId, int? leaveTypeId);
     }
 }

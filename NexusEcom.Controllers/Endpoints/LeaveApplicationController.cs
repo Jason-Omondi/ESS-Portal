@@ -1,6 +1,8 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using NexusEcom.Data.Entities;
 using NexusEcom.Controllers.Services.Interfaces;
 using NexusEcom.Data.DataTransferObjects;
 using NexusEcom.Utils;
@@ -14,7 +16,8 @@ namespace NexusEcom.Controllers.Endpoints
     public class LeaveApplicationController : ControllerBase
     {
         private const string ManagerRoles = DefaultConfigs.ROLE_ADMIN + "," + DefaultConfigs.ROLE_HR;
-        private static readonly string[] AllowedStatuses = { "Pending", "Approved", "Rejected" };
+        // A pending request can be approved or rejected; nothing can be set back to Pending.
+        private static readonly string[] AllowedStatuses = { LeaveStatus.Approved, LeaveStatus.Rejected };
 
         private readonly ILeaveService _leaveService;
         private readonly ILogger _logger;
@@ -147,14 +150,16 @@ namespace NexusEcom.Controllers.Endpoints
         {
             try
             {
-                if (request == null || !AllowedStatuses.Contains(request.Status, StringComparer.OrdinalIgnoreCase))
+                var status = AllowedStatuses.FirstOrDefault(s => string.Equals(s, request?.Status, StringComparison.OrdinalIgnoreCase));
+                if (status == null)
                 {
                     return BadRequest(new DefaultConfigs.DefaultResponse(
                         DefaultConfigs.STATUS_ERROR, $"Status must be one of: {string.Join(", ", AllowedStatuses)}.", null, null, false));
                 }
 
                 // The route id is authoritative; ignore any LeaveId in the body.
-                await _leaveService.UpdateLeaveStatusAsync(leaveId, request.Status, "");
+                await _leaveService.UpdateLeaveStatusAsync(leaveId, status);
+                request!.Status = status;
                 _logger.LogInformation("Leave {LeaveId} set to {Status} by {User}", leaveId, request.Status, User.Identity?.Name);
 
                 var updatedData = string.IsNullOrWhiteSpace(request.EmployeeId)
@@ -175,6 +180,22 @@ namespace NexusEcom.Controllers.Endpoints
                 return BadRequest(new DefaultConfigs.DefaultResponse(
                     DefaultConfigs.STATUS_FAIL, ex.Message, null, null, false));
             }
+            catch (KeyNotFoundException)
+            {
+                return NotFound(new DefaultConfigs.DefaultResponse(
+                    DefaultConfigs.STATUS_FAIL, "Leave request not found.", null, null, false));
+            }
+            catch (InvalidOperationException ex)
+            {
+                // Already decided, or not enough days left.
+                return Conflict(new DefaultConfigs.DefaultResponse(
+                    DefaultConfigs.STATUS_FAIL, ex.Message, null, null, false));
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return Conflict(new DefaultConfigs.DefaultResponse(
+                    DefaultConfigs.STATUS_FAIL, "This request was changed by someone else at the same time. Reload and try again.", null, null, false));
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error updating leave status");
@@ -186,11 +207,13 @@ namespace NexusEcom.Controllers.Endpoints
         // Every employee's leave - managers only (was anonymous).
         [HttpGet("all", Name = "GetAllLeaveRequests")]
         [Authorize(Roles = ManagerRoles)]
-        public async Task<IActionResult> GetAllLeaveRequests()
+        public async Task<IActionResult> GetAllLeaveRequests(int pageNumber = 1, int pageSize = 100)
         {
             try
             {
-                var leaveRequest = await _leaveService.GetAllLeaveRequestsAsync();
+                pageNumber = Math.Max(1, pageNumber);
+                pageSize = Math.Clamp(pageSize, 1, 500);
+                var leaveRequest = await _leaveService.GetAllLeaveRequestsAsync(pageNumber, pageSize);
                 return Ok(new DefaultConfigs.DefaultResponse(
                     DefaultConfigs.STATUS_SUCCESS,
                     "Request processed successfully!",

@@ -1,0 +1,35 @@
+# Caddy gets and renews Let's Encrypt certificates automatically, redirects HTTP to HTTPS,
+# and serves HTTP/2 + HTTP/3. Each app adds its own site file under /opt/nexus/caddy/sites.
+{
+	email {$ACME_EMAIL}
+	admin off
+}
+
+# Headers every site gets. Site files add their own Content-Security-Policy.
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		-Server
+		-X-Powered-By
+	}
+}
+
+# Health endpoints are for Docker/Caddy only, never the public internet.
+(block_internal) {
+	@internal path /health /health/* /alive /alive/*
+	respond @internal 404
+}
+
+(json_logs) {
+	log {
+		output stdout
+		format json
+	}
+}
+
+import /etc/caddy/sites/*.caddy

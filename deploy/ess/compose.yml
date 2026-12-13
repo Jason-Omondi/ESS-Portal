@@ -1,0 +1,50 @@
+# ESS Portal container. Joins the platform networks (start the platform first).
+#   sudo ESS_IMAGE_TAG=<git sha> docker compose -f /opt/nexus/apps/ess/compose.yml up -d
+name: nexus-ess
+
+services:
+  ess:
+    image: ghcr.io/jason-omondi/ess-portal:${ESS_IMAGE_TAG:-latest}
+    container_name: ess
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ReverseProxy__Enabled: "true"
+      ReverseProxy__KnownNetworks__0: 172.30.0.0/24   # only Caddy may set X-Forwarded-For
+      Bootstrap__AdminEmail: ${ESS_ADMIN_EMAIL:-admin@localhost}
+    secrets:
+      - source: ess_ConnectionStrings__EssDb
+        target: ConnectionStrings__EssDb
+      - source: ess_JwtSettings__SecretKey
+        target: JwtSettings__SecretKey
+      - source: ess_Bootstrap__AdminPassword
+        target: Bootstrap__AdminPassword
+    volumes:
+      - ess-keys:/keys
+    networks: [edge, data]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    pids_limit: 200
+
+networks:
+  edge:
+    name: nexus-edge
+    external: true
+  data:
+    name: nexus-data
+    external: true
+
+volumes:
+  ess-keys:
+    name: nexus-ess-keys
+
+secrets:
+  ess_ConnectionStrings__EssDb:
+    file: /opt/nexus/secrets/ess_ConnectionStrings__EssDb
+  ess_JwtSettings__SecretKey:
+    file: /opt/nexus/secrets/ess_JwtSettings__SecretKey
+  ess_Bootstrap__AdminPassword:
+    file: /opt/nexus/secrets/ess_Bootstrap__AdminPassword
